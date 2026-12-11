@@ -28,7 +28,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _common import (add_config_arg, load_config, discover_samples, input_stamp,  # noqa: E402
-                     load_strand_table, write_strand_table, strand_table_path, overrides_path,
+                     load_strand_table, write_strand_table, strand_table_path,
                      load_overrides, human, SKILL_DIR, STRAND_COLS, conda_env_path, setup_env_hint)
 
 TOOLS = {"bam": ("samtools", "infer_experiment.py"),
@@ -256,32 +256,12 @@ def main():
 
 
 def report(cfg, rows):
-    from collections import Counter
-    ok = [r for r in rows.values() if r["status"] == "OK"]
-    bad = [r for r in rows.values() if r["status"] != "OK"]
-    print(f"\ncalled : {len(ok)}")
-    for mode, n in sorted(Counter(r["telescope_mode"] for r in ok).items()):
-        print(f"  telescope --stranded_mode {mode:<5} {n}")
-    unclear = [r for r in ok if r["stranded_mode"] == "UNCLEAR"]
-    if unclear:
-        print(f"\nUNCLEAR ({len(unclear)}; will run as None unless overridden in "
-              f"{os.path.relpath(overrides_path(cfg), cfg['project'])}):")
-        for r in unclear[:20]:
-            print(f"  {r['sample']}  RF {r['frac_rf']}  FR {r['frac_fr']}  {r['note']}")
-    by_center = Counter((r["centers"], r["telescope_mode"]) for r in ok if r["centers"])
-    if by_center:
-        print("\nby sequencing center (BAM @RG CN):")
-        for (c, m), n in sorted(by_center.items()):
-            print(f"  {c:<24} {m:<5} {n}")
-    ov = load_overrides(cfg)
-    if ov:
-        print(f"\noverrides in effect: {len(ov)}")
-    if bad:
-        print(f"\nFAILED ({len(bad)}):")
-        for r in bad[:20]:
-            print(f"  {r['sample']}: {r['detail']}")
+    from check_strandedness_report import write_summary      # same text, also available on its own
+    print()
+    if write_summary(cfg, rows, sys.stdout):
         return 1
-    print("\nnext: make_manifests.py --require-strand")
+    print("\nnext: make_manifests.py   "
+          "(check_strandedness_report.py re-prints this report, or saves it with --out)")
     return 0
 
 

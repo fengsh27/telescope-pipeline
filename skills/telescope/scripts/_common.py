@@ -347,6 +347,66 @@ def load_overrides(cfg):
     return out
 
 
+def parse_modes(spec):
+    """'RF', 'rf,none', 'None,FR' -> list of Telescope modes, validated.
+    'UNCLEAR' is accepted too: it selects samples whose measured call was
+    unclear (they run as None)."""
+    canon = {m.lower(): m for m in STRANDED_MODES}
+    canon["unclear"] = "UNCLEAR"
+    out = []
+    for part in str(spec).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if part.lower() not in canon:
+            sys.exit(f"--strand: {part!r} is not one of {', '.join(STRANDED_MODES)}, UNCLEAR")
+        if canon[part.lower()] not in out:
+            out.append(canon[part.lower()])
+    if not out:
+        sys.exit("--strand selected nothing")
+    return out
+
+
+def effective_calls(cfg):
+    """-> {sample: {'mode', 'call', 'source', 'row'}} for every sample in
+    qc/strandedness.tsv plus every override. 'mode' is what Telescope gets
+    (override > measured telescope_mode; '' if the check failed), 'call' is the
+    measured stranded_mode (RF/FR/None/UNCLEAR or 'override')."""
+    table = load_strand_table(strand_table_path(cfg))
+    ov = load_overrides(cfg)
+    out = {}
+    for s, r in table.items():
+        ok = r.get("status") == "OK" and r.get("telescope_mode") in STRANDED_MODES
+        out[s] = {"mode": r["telescope_mode"] if ok else "", "call": r.get("stranded_mode", ""),
+                  "source": "measured" if ok else "failed", "row": r}
+    for s, m in ov.items():
+        prev = out.get(s, {"row": {}})
+        out[s] = {"mode": m, "call": prev.get("call", "") or "override", "source": "override",
+                  "row": prev["row"]}
+    return out
+
+
+def manifest_modes(cfg, idx, step):
+    """-> {sample: mode or ''} for one manifest: what Telescope will be given.
+
+    Step 2 reads tmp_<N>/<sample>.stranded_mode (written by step 1; the value
+    Telescope actually gets), falling back to the manifest column. Step 1 reads
+    the manifest column; '' means the mode is measured inside the job."""
+    out = {}
+    for r in read_manifest_rows(manifest_path(cfg, idx)):
+        mode = r["stranded_mode"]
+        if step == 2:
+            try:
+                with open(os.path.join(cfg["project"], f"tmp_{idx}", f"{r['sample']}.stranded_mode")) as f:
+                    got = f.read().strip()
+                if got in STRANDED_MODES:
+                    mode = got
+            except OSError:
+                pass
+        out[r["sample"]] = mode if mode in STRANDED_MODES else ""
+    return out
+
+
 def strand_calls(cfg, samples):
     """-> {sample: telescope mode} for samples with a current, OK call (overrides win),
     plus {sample: reason} for the ones without."""

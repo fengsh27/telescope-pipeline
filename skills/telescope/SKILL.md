@@ -15,8 +15,12 @@ Two steps, one manifest at a time:
 Step 2 deletes `tmp_<N>` only after every sample in that manifest has a counts
 file, so `tmp_<N>` is the handoff between the steps and the rerun safety net.
 
+The same procedure written for a human operator, with worked examples, is
+the repository's `RUNBOOK.md`. Keep the two in step: a change to a script's
+flags or to a rule below belongs in both files.
+
 Order of work: **setup_env → check_fastq (FASTQ only) → check_strandedness →
-make_manifests --require-strand → make_jobs → submit step 1 → submit step 2.**
+make_manifests → make_jobs → submit step 1 → submit step 2.**
 
 ## Input: FASTQ or BAM
 
@@ -166,6 +170,34 @@ AML. Never set one value for a cohort.
 To force a value, add `sample<TAB>stranded_mode<TAB>reason` to
 `qc/strandedness_overrides.tsv`; overrides win over measured calls.
 
+The report can be re-printed or saved at any time without re-checking:
+
+```bash
+python skills/telescope/scripts/check_strandedness_report.py                       # the summary above
+python skills/telescope/scripts/check_strandedness_report.py --out qc/strandedness_report.txt
+python skills/telescope/scripts/check_strandedness_report.py --list --strand None,UNCLEAR   # per-sample table
+python skills/telescope/scripts/check_strandedness_report.py --list --format tsv --strand RF --out rf.tsv
+python skills/telescope/scripts/check_strandedness_report.py --manifests            # mode(s) in each manifest
+```
+
+`--list` shows each sample's *effective* mode (override > measured) and its
+source; `--manifests` flags manifests that mix modes.
+
+## Running only samples of one strandedness
+
+Strandedness is a per-sample property, and you may want to run (or re-run)
+only, say, the unstranded samples. `make_manifests.py` always keeps samples of
+the same mode together, so every manifest has one mode, and
+`submit.py --step N --ids A-B --strand None` submits, within `--ids`, only the
+manifests of that mode and lists the rest as skipped. Step 2 reads the mode
+Telescope will actually get (`tmp_<N>/<sample>.stranded_mode`), step 1 the
+manifest column. A manifest that mixes modes (built before manifests were
+grouped) is skipped, never half-run; `--manifests` in the report shows them.
+
+`--strand` **selects** samples; it never changes a sample's mode. To change
+what Telescope is told, use `qc/strandedness_overrides.tsv` and rebuild the
+manifests (or re-run step 1) for that sample.
+
 ## 3. Generate manifests
 
 ```bash
@@ -177,10 +209,11 @@ and writes `manifests/manifest_<N>.tsv` with `samples_per_manifest` (default 4)
 samples each, columns `sample fq1 fq2 bam stranded_mode` (a row uses fq1+fq2
 or bam). Samples with no mate go to `manifests/UNPAIRED.txt` and are excluded.
 
-`stranded_mode` comes from `qc/strandedness.tsv` / the overrides. With
-`--require-strand` (recommended) samples without a current call are dropped and
-listed; without it their mode is left blank and **measured inside step 1**.
-Old three-column manifests still run; their modes are measured in step 1.
+`stranded_mode` comes from `qc/strandedness.tsv` / the overrides, and each
+manifest holds samples of one mode only. Samples without a current call are left
+out and listed; `--allow-missing-strand` includes them with a blank mode that is
+**measured inside step 1**. Old three-column manifests still run; their modes are
+measured in step 1.
 
 **Manifest indices are permanent.** Job scripts, `tmp_<N>` directories, log
 filenames and `logs_<N>.tsv` are all keyed to them, so renumbering silently
@@ -242,7 +275,8 @@ Preflight runs first and aborts the whole batch if anything fails:
 
 Useful flags: `--dry-run` (preflight only), `--allow-partial` (submit the
 manifests that pass instead of aborting), `--max N` (cap the batch),
-`--no-auto-size` (step 2: keep the script's `--mem`/`--cpus`).
+`--no-auto-size` (step 2: keep the script's `--mem`/`--cpus`), `--strand MODES`
+(only manifests whose samples all have those modes; mixed ones are skipped).
 
 **Jobs are submitted as Unix group `submit_group`** (default: `account`), via
 `sg <group> -c "sbatch ..."`. A job's `$PFSDIR` — where step 1 stages 75–230 GB
@@ -384,7 +418,8 @@ skills/telescope/
     setup_env.py              create conda_env from environment.yml if missing, verify tools
     check_fastq.py            gzip -t sweep, cached, local or Slurm array
     check_strandedness.py     stranded_mode per sample -> qc/strandedness.tsv
-    make_manifests.py         FASTQ pairs or bam_table -> manifest_<N>.tsv
+    check_strandedness_report.py  print/save that report; per-sample and per-manifest views
+    make_manifests.py         FASTQ pairs or bam_table -> manifest_<N>.tsv, one stranded mode per manifest
     make_jobs.py              templates -> jobs_step{1,2}/job_<N>.sh
     submit.py                 preflight + sbatch a named range
   templates/

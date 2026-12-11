@@ -31,7 +31,8 @@ is deleted only after every sample in that manifest has a counts file.
 | `code/lib/worker.py` | Original upstream version (GDC download path); not used |
 | `skills/telescope/` | Scripts, job templates and config for running a cohort — **use these** |
 | `skills/telescope/environment.yml` | The `immuno_telescope` conda env, pinned; `setup_env.py` builds it |
-| `osc_job_generation.ipynb`, `jobs_step*/`, `manifests/` | Legacy job generator and example outputs; out of date |
+| `RUNBOOK.md` | How to run a cohort by hand, step by step, without Claude Code |
+| `osc_job_generation_stale.ipynb`, `jobs_step*/`, `manifests/` | Stale: the pre-skill job generator and its outputs, kept for history. Do not run it; its jobs lack the protections below |
 | `requirements.txt` | `pip freeze` of the original env (includes Jupyter/plotting packages the pipeline does not use) |
 
 ## Requirements
@@ -61,7 +62,10 @@ sequences always have zero counts.
 
 All scripts are in `skills/telescope/scripts/`, take `--config` (default
 `./telescope.config.json`); all but `check_fastq.py` accept `--dry-run`. Run
-them from the project directory.
+them from the project directory. They are plain command-line tools: Claude
+Code reads `skills/telescope/SKILL.md` to drive them, and a person follows
+[`RUNBOOK.md`](RUNBOOK.md), which has the same steps with worked examples.
+The summary below is the short version.
 
 The scripts and `code/` run on Python 3.6 (the `immuno_telescope` env) and
 on the system `python3` (3.9) alike; keep new code 3.6-compatible — e.g.
@@ -138,17 +142,21 @@ python check_strandedness.py --slurm --submit     # large FASTQ cohorts; then: -
 ```
 
 Review the report (RF / FR / None / UNCLEAR, by sequencing center for BAMs).
-Hand overrides go in `qc/strandedness_overrides.tsv`.
+Hand overrides go in `qc/strandedness_overrides.tsv`. `check_strandedness_report.py`
+re-prints the report or saves it (`--out`), and lists samples or manifests by
+mode (`--list`, `--manifests`, `--strand RF`).
 
 **3. Build manifests** (`manifests/manifest_<N>.tsv`, 4 samples each, with a
 `stranded_mode` column):
 
 ```bash
-python make_manifests.py --require-qc --require-strand     # --require-qc: FASTQ only
+python make_manifests.py                    # add --require-qc on FASTQ cohorts
 ```
 
 Manifest numbers are permanent. To add samples later use `--append`; never
-renumber a project that has submitted jobs.
+renumber a project that has submitted jobs. Samples of the same strandedness
+are kept together, so each manifest has one mode; samples without a call are
+left out until checked (or included with `--allow-missing-strand`).
 
 **4. Generate job scripts** (`jobs_step1/job_<N>.sh`, `jobs_step2/job_<N>.sh`):
 
@@ -166,7 +174,9 @@ python submit.py --step 2 --ids 0-9
 ```
 
 `submit.py` checks inputs, queue state and resources before submitting and
-aborts the batch if anything is wrong. It also:
+aborts the batch if anything is wrong. `--strand None` restricts the range to
+manifests whose samples all have that mode (mixed manifests are skipped). It
+also:
 
 - **submits as Unix group `submit_group`** (default: the account) via `sg`, so
   each job's `$PFSDIR` lands in that group's scratch. Without it, `$PFSDIR` is

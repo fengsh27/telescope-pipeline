@@ -22,7 +22,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _common import (add_config_arg, load_config, parse_ids, manifest_path,  # noqa: E402
                      read_manifest_rows, sample_inputs, job_name, queued_job_names, human,
-                     STRANDED_MODES, conda_env_path, setup_env_hint)
+                     STRANDED_MODES, conda_env_path, setup_env_hint, parse_modes, manifest_modes)
 
 DIRECTIVES = ("partition", "time", "cpus-per-task", "mem", "account")
 
@@ -262,6 +262,9 @@ def main():
     ap.add_argument("--max", type=int, help="cap the number submitted")
     ap.add_argument("--no-auto-size", action="store_true",
                     help="step 2: use the script's --mem/--cpus instead of sizing from read counts")
+    ap.add_argument("--strand",
+                    help="within --ids, submit only manifests whose samples all have these "
+                         "stranded modes, e.g. RF or None,FR; mixed or unknown ones are skipped")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
@@ -269,6 +272,31 @@ def main():
     ids = parse_ids(args.ids)
     if not ids:
         sys.exit("--ids selected nothing")
+
+    if args.strand:
+        want = set(parse_modes(args.strand)) - {"UNCLEAR"}      # manifests hold Telescope modes only
+        keep, skipped = [], []
+        for i in ids:
+            if not os.path.isfile(manifest_path(cfg, i)):
+                keep.append(i)                                   # let preflight report it
+                continue
+            got = set(manifest_modes(cfg, i, step).values())
+            if got and got <= want:
+                keep.append(i)
+            else:
+                skipped.append((i, ",".join(sorted(m or "?" for m in got)) or "empty"))
+        print(f"--strand {args.strand}: {len(keep)} of {len(ids)} manifest(s) match"
+              + (f"; skipping {len(skipped)}" if skipped else ""))
+        for i, why in skipped[:15]:
+            print(f"  manifest_{i}: modes {why}")
+        if len(skipped) > 15:
+            print(f"  ... and {len(skipped) - 15} more")
+        if any("?" in why or "," in why for _, why in skipped):
+            print("  ('?' = mode not known yet; several modes = a manifest that mixes modes, "
+                  "built before manifests were grouped by mode)")
+        if not keep:
+            sys.exit("nothing in --ids matches --strand")
+        ids = keep
 
     fatal, warn = check_environment(cfg, step, args.config)
     for w in warn:
